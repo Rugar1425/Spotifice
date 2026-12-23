@@ -16,7 +16,7 @@ from Ice import identityToString as id2str
 import metadata
 from gst_transcoder import GstTranscoder
 
-Ice.loadSlice(f'-I{Ice.getSliceDir()} spotifice_v5.ice')
+Ice.loadSlice(str(Path(__file__).parent / 'spotifice_v5.ice'))
 import Spotifice  # type: ignore # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
@@ -129,8 +129,10 @@ class MediaProviderI(Spotifice.MediaProvider):
     # Media Finder
 
     def find_track(self, track_id, listener, current):
+        print ("Buscando track")
         if self.tracks[track_id]:
             proxy = Spotifice.MediaProviderPrx.uncheckedCast(current.adapter.createProxy(current.id))
+            print(proxy)
             listener.track_found(self.get_track_info(track_id), proxy)
 
 # Topic
@@ -185,6 +187,7 @@ def main(ic):
     topic.subscribeAndGetPublisher(qos, proxy)
 
     while not ic.isShutdown():
+        
         sleep(0.5)
 
     logger.info("Server shutdown")

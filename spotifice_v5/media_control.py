@@ -2,10 +2,11 @@
 
 import sys
 from time import sleep
+from pathlib import Path
 
 import Ice
 
-Ice.loadSlice(f'-I{Ice.getSliceDir()} spotifice_v5.ice')
+Ice.loadSlice(str(Path(__file__).parent / 'spotifice_v5.ice'))
 import Spotifice  # type: ignore # noqa: E402
 
 

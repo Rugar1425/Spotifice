@@ -7,7 +7,9 @@ import threading
 import uuid
 from contextlib import contextmanager
 from time import sleep
+import threading
 
+from pathlib import Path
 import IceStorm
 
 import Ice
@@ -15,7 +17,7 @@ from Ice import identityToString as id2str
 
 from gst_player import GstPlayer
 
-Ice.loadSlice(f'-I{Ice.getSliceDir()} spotifice_v5.ice')
+Ice.loadSlice(str(Path(__file__).parent / 'spotifice_v5.ice'))
 import Spotifice  # type: ignore # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
@@ -26,8 +28,10 @@ class MediaRenderI(Spotifice.MediaRender):
     def __init__(self, player):
         self.player = player
         self.provider = None
+        self.provider_found = threading.Event()
         self.current_track = None
         self.publisher = None
+        self.proxy = None
 
     def ensure_player_stopped(self):
         if self.player.is_playing():
@@ -40,39 +44,52 @@ class MediaRenderI(Spotifice.MediaRender):
     # --- RenderConnectivity ---
 
     def bind_media_provider(self, media_provider, current=None):
+        print("BIND", id(self))
         try:
             proxy = media_provider.ice_timeout(500)
-            proxy.ice_ping()
+            print("Proxy recibido:", proxy)
+            print("Endpoints:", proxy.ice_getEndpoints())
+            self.provider = media_provider
+
         except Ice.ConnectionRefusedException as e:
             raise Spotifice.BadReference(reason=f"MediaProvider not reachable: {e}")
 
-        self.provider = media_provider
         logger.info(f"Bound to MediaProvider '{id2str(media_provider.ice_getIdentity())}'")
 
     def unbind_media_provider(self, current=None):
+        print("UNBIND", id(self))
         try:
+            self.provider = None
+            self.provider_found.clear()
             self.stop(current)
+            
         except Spotifice.PlayerError as e:
             logger.error(f"Unbinding despite stop failure: {e.reason}")
 
-        self.provider = None
+        print("UNBIND DESPUÉS:", self.provider_found.is_set())
         logger.info("Unbound MediaProvider")
 
     # --- ContentManager ---
 
     def load_track(self, track_id, current=None):
-        self.find_track(track_id)
-        self.ensure_provider_bound()
-
+        print("LOAD", id(self), self.provider, self.provider_found.is_set())
         try:
-            with self.keep_playing_state(current):
-                self.current_track = self.provider.get_track_info(track_id)
+            if self.provider is None:
+                self.provider_found.clear()
+                self.fun_find_track(track_id, current)
 
-            logger.info(f"Current track set to: {self.current_track.title}")
+                if not self.provider_found.wait(timeout=10):
+                    raise Spotifice.BadReference(
+                        reason="No MediaProvider found"
+                    )
 
-        except Spotifice.TrackError as e:
-            logger.error(f"Error setting track: {e.reason}")
-            raise
+            if self.provider is None:
+                raise Spotifice.BadReference(
+                    reason="Provider not bound"
+                )
+        
+        finally:
+            print("LOAD END:", threading.get_ident())
 
     def get_current_track(self, current=None):
         return self.current_track     
@@ -92,6 +109,7 @@ class MediaRenderI(Spotifice.MediaRender):
 
     def play(self, current=None):
         assert current, "remote invocation required"
+        print("PLAY", id(self), self.provider, self.provider_found.is_set())
 
         self.ensure_provider_bound()
 
@@ -135,15 +153,25 @@ class MediaRenderI(Spotifice.MediaRender):
 
     # MediaFinderListener
 
-    def track_found(self, track_info, provider):
-        if not self.provider:
-            self.bind_media_provider(provider)
-            print(f"provider: {provider}")
+    def track_found(self, track_info, provider, current= None):
+        print("TRACK_FOUND", id(self), self.provider_found.is_set())
+        self.bind_media_provider(provider)
+        self.provider_found.set()
+
+        try:
+            with self.keep_playing_state(current):
+                self.current_track = track_info
+                logger.info(f"Current track set to: {self.current_track.title}")
+
+        except Spotifice.TrackError as e:
+            logger.error(f"Error setting track: {e.reason}")
+            raise
 
     # find track
 
-    def find_track(self, track_id):
-        self.publisher.find_track(track_id, self.publisher)
+    def fun_find_track(self, track_id, current):
+        proxy = Spotifice.MediaRenderPrx.uncheckedCast(current.adapter.createProxy(current.id))
+        self.publisher.find_track(track_id, proxy)
 
 
 def shutdown_on_interrupt(ic):
@@ -178,6 +206,7 @@ def main(ic, player):
 
     adapter = ic.createObjectAdapter('Spotifice.MediaRenderAdapter')
     proxy = adapter.add(servant, ic.stringToIdentity(identity))
+    servant.proxy = Spotifice.MediaRenderPrx.uncheckedCast(proxy)
     logger.info(f"MediaRender: {proxy}")
 
     adapter.activate()

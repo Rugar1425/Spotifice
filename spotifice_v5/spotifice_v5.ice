@@ -1,5 +1,5 @@
 [["underscore"]]
-#include <Ice/Identity.ice>
+#include </usr/share/ice/slice/Ice/Identity.ice>
 
 module Spotifice {
     class TrackInfo {
@@ -44,13 +44,6 @@ module Spotifice {
         void track_found(TrackInfo track_info, MediaProvider* provider);
     };
 
-    // new in version 5
-    interface MediaFinder {
-        void find_track(string track_id, MediaFinderListener* listener);
-    };
-
-    interface MediaProvider extends MusicLibrary, StreamManager, MediaFinder {};
-
     interface RenderConnectivity {
         idempotent void bind_media_provider(MediaProvider* media_provider) throws BadReference;
         idempotent void unbind_media_provider();
@@ -67,5 +60,12 @@ module Spotifice {
         idempotent void stop() throws PlayerError;
     };
 
-    interface MediaRender extends RenderConnectivity, ContentManager, PlaybackController {}, MediaFinderListener;
+    interface MediaRender extends RenderConnectivity, ContentManager, PlaybackController, MediaFinderListener {};
+    // new in version 5
+    interface MediaFinder {
+        void find_track(string track_id, MediaRender* render);
+    };
+
+    interface MediaProvider extends MusicLibrary, StreamManager, MediaFinder {};
+
 };
